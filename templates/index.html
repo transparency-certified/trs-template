@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>TRACE Server</title>
+  <title>{{ trs_name or "TRACE Server" }}</title>
   <style>
     body {
       font-family: "Helvetica Neue", Arial, sans-serif;
@@ -10,53 +10,87 @@
       margin-left: 50px;
       margin-right: 50px;
     }
-    h1, h2 { 
+    h1, h2 {
       font-weight: normal;
       color: #000000;
     }
-
     #header {
-        padding:10px 0;
+        padding: 10px 0;
     }
     #header img {
         vertical-align: middle;
-        margin-right:10px;
-        margin-bottom:5px;
+        margin-right: 10px;
     }
-    #header h2 {margin: 0;}
+    #header h2 { margin: 0; }
+    .tro {
+      padding: 10px;
+      background-color: #EEE;
+      margin: 10px;
+    }
+    .warning { color: #a00; }
+    code { overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
 
 <div id="header">
-<h2><img style="display: inline-block; {vertical-align:middle" src="https://transparency-certified.github.io/trace-specification/_static/logo.png" height="40px"/>Transparency Certified</h2>
+<h2><a href="https://transparency-certified.github.io/"><img src="{{ url_for('static', filename='trace-logo.png') }}" height="40" alt="TRACE: Transparency Certified"></a>{{ trs_name or "TRACE Server" }}</h2>
 </div>
+
+{% if trs_description %}<p>{{ trs_description }}</p>{% endif %}
 
 <p>
-This prototype TRACE Server is intended to demonstrate the basic capabilities of
-a TRACE-enabled system.  For more information, see <a
-href="https://transparency-certified.github.io/trace-specification/docs/trace-prototype.html">TRACE
-Prototype</a>.
+This server is a Trusted Research System (TRS) under
+<a href="https://transparency-certified.github.io/">TRACE</a>. It signs the
+Transparent Research Objects (TROs) it creates. See
+<a href="https://transparency-certified.github.io/docs/providers/">TRACE for providers</a>
+and the
+<a href="https://transparency-certified.github.io/trace-specification/docs/tro-packages/">TRO package specification</a>.
 </p>
 
+<h3>Transparent Research Objects</h3>
 
-<p>The following Transparent Research Objects have been created by this server:</p>
-<div>
-{% for fname in fnames %}
-  <div style="padding: 10px; background-color: #EEE; margin: 10px">
+{% for tro in tros %}
+  <div class="tro">
+    <p><b>{{ tro.name or tro.declaration }}</b>{% if tro.created %}, created {{ tro.created }}{% endif %}</p>
     <ul>
-      <li>TRS Signature: <a href="/run/{{ fname }}.sig">{{ fname }}.sig</a></li>
-      <li>TRO Declaration: <a href="/run/{{ fname }}.jsonld">{{ fname }}.jsonld</a></li>
-      <li>Trusted Timestamp: <a href="/run/{{ fname }}.tsr">{{ fname }}.tsr</a></li>
+      <li>TRO declaration: <a href="{{ url_for('send_run', path=tro.declaration) }}">{{ tro.declaration }}</a></li>
+      {% for label, fname in tro.signing_files %}
+      <li>{{ label }}: <a href="{{ url_for('send_run', path=fname) }}">{{ fname }}</a></li>
+      {% endfor %}
     </ul>
+    {% if not tro.readable %}
+    <p class="warning">This TRO declaration could not be read.</p>
+    {% elif tro.signed_by_this_trs %}
+    <p>The key in this TRO is this server's key.</p>
+    {% elif tro.fingerprint %}
+    <p class="warning">The key in this TRO (<code>{{ tro.fingerprint }}</code>) is not this server's key.</p>
+    {% else %}
+    <p class="warning">This TRO contains no GPG key.</p>
+    {% endif %}
   </div>
+{% else %}
+  <p>None yet.</p>
 {% endfor %}
 
-<hr height="1px"/>
-<p><b>Trace Server ID</b>: {{ trace_server_id }}</p>
-<p><b>Trace Server Fingerprint</b>: {{ trace_server_public_key }}</p>
-<p><b>Trace Server GPG Public Key</b>: <a href="/pubkey">trace-poc.asc</a></p>
+<hr>
 
-</div>
+<h3>About this server</h3>
+
+{% if trs_id %}<p><b>Identifier</b>: {{ trs_id }}</p>{% endif %}
+{% if trs_capabilities %}
+<p><b>Capabilities</b>:</p>
+<ul>
+  {% for cap in trs_capabilities %}<li><code>{{ cap }}</code></li>{% endfor %}
+</ul>
+{% endif %}
+<p><b>Description</b>: <a href="{{ url_for('send_trs') }}">trs.jsonld</a></p>
+<p><b>GPG key fingerprint</b>: <code>{{ fingerprint }}</code></p>
+<p><b>GPG public key</b>: <a href="{{ url_for('send_pubkey') }}">pubkey.asc</a></p>
+<p>
+Each TRO contains the public key it was signed with. Compare its fingerprint
+with the one above to confirm that this server signed it.
+</p>
+
 </body>
 </html>
