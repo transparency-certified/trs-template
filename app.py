@@ -36,8 +36,12 @@ with open(TRS_LOCATION, "r", encoding="utf-8") as f:
 
 # GNUPGHOME is GnuPG's own setting; when it is unset, gnupg uses its default.
 gpg = gnupg.GPG(gnupghome=os.environ.get("GNUPGHOME"))
-if GPG_FINGERPRINT not in gpg.list_keys().key_map:
+key_map = gpg.list_keys().key_map
+if GPG_FINGERPRINT not in key_map:
     raise RuntimeError(f"No public key with fingerprint {GPG_FINGERPRINT}.")
+# key_map also holds subkey fingerprints; TROs embed the primary key, so compare
+# against its fingerprint.
+GPG_FINGERPRINT = key_map[GPG_FINGERPRINT]["fingerprint"]
 PUBLIC_KEY = gpg.export_keys(GPG_FINGERPRINT)
 
 app = Flask(__name__)
@@ -49,10 +53,12 @@ def trs_id(trs):
 
 
 def capabilities(trs):
+    """Capability types; JSON-LD allows a node, a bare IRI, or a list of either."""
     caps = trs.get("trov:hasCapability", [])
-    if isinstance(caps, dict):
+    if not isinstance(caps, list):
         caps = [caps]
-    return [c.get("@type") for c in caps]
+    names = [c.get("@type") or c.get("@id") if isinstance(c, dict) else c for c in caps]
+    return [name for name in names if name]
 
 
 def key_fingerprint(armored_key):
@@ -63,15 +69,36 @@ def key_fingerprint(armored_key):
     return keys[0]["fingerprint"] if keys else None
 
 
+def as_node(value):
+    """value if it is a JSON-LD node object, else an empty node."""
+    return value if isinstance(value, dict) else {}
+
+
+def tro_node(declaration):
+    """The TRO node of a declaration: the first node of @graph, if there is one."""
+    with open(declaration, "r", encoding="utf-8") as f:
+        document = as_node(json.load(f))
+    graph = document.get("@graph", document)
+    if isinstance(graph, list):
+        graph = graph[0] if graph else {}
+    return as_node(graph)
+
+
 def describe_tro(declaration):
     """Name, date and signing key of a TRO, read from its declaration."""
-    with open(declaration, "r", encoding="utf-8") as f:
-        graph = json.load(f)["@graph"][0]
-    assembled_by = graph.get("trov:wasAssembledBy", {})
-    stem = declaration.name[: -len(".jsonld")]
-    fingerprint = key_fingerprint(assembled_by.get("trov:publicKey"))
+    stem = declaration.stem
+    try:
+        graph = tro_node(declaration)
+    except (OSError, ValueError):
+        graph, readable = {}, False
+    else:
+        readable = True
+    assembled_by = as_node(graph.get("trov:wasAssembledBy"))
+    public_key = assembled_by.get("trov:publicKey")
+    fingerprint = key_fingerprint(public_key if isinstance(public_key, str) else None)
     return {
         "declaration": declaration.name,
+        "readable": readable,
         "name": graph.get("schema:name"),
         "created": graph.get("schema:dateCreated"),
         "trs_name": assembled_by.get("schema:name"),
@@ -100,7 +127,11 @@ def send_trs():
 @app.route("/", methods=["GET"])
 def default_html_index():
     """Landing page: the TRS, its key, and the TROs it has published."""
-    tros = [describe_tro(p) for p in sorted(DATA_DIR.glob("*.jsonld"), reverse=True)]
+    tros = [
+        describe_tro(p)
+        for p in sorted(DATA_DIR.glob("*.jsonld"), reverse=True)
+        if p.is_file()
+    ]
     return render_template(
         "index.html",
         trs_id=trs_id(TRS),
